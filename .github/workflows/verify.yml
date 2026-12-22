@@ -1,0 +1,41 @@
+name: Verify Terraform module
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      AWS_EC2_METADATA_DISABLED: "true"
+      CHECKPOINT_DISABLE: "1"
+      TF_IN_AUTOMATION: "true"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install Terraform 1.10.5
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --silent --show-error --location --retry 2 https://releases.hashicorp.com/terraform/1.10.5/terraform_1.10.5_linux_amd64.zip -o terraform.zip
+          echo "0566a24f5332098b15716ebc394be503f4094acba5ba529bf5eb0698ed5e2a90  terraform.zip" | sha256sum -c -
+          unzip -q terraform.zip terraform
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Verify package and mocked plans
+        run: bash .github/check.sh
+      - name: Retain candidate for manual review
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: terraform-aws-ksa-cloud-controls-${{ github.sha }}
+          path: |
+            candidate/*.zip
+            candidate/*.sha256
+          if-no-files-found: error
+          retention-days: 7
