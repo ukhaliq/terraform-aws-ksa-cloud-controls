@@ -1,40 +1,78 @@
 # KSA Cloud and Controls
 
-Terraform modules for teams building governed AWS environments in Saudi Arabia. This preview covers organization logging. It assumes an existing AWS organization. It makes no certification or regulatory compliance claim.
+**Where did the first CloudTrail log land, which key encrypted it, and when can it be deleted?**
 
-## Start here
+This Terraform module creates an organization trail and a dedicated S3 archive in a second account. It sets retention before starting the trail and can configure the same customer-managed key on the trail and the bucket. The first release covers audit logging for teams operating AWS environments in Saudi Arabia. It assumes an existing organization and makes no regulatory certification claim.
 
-- [Organization logging](modules/org-logging/README.md) explains the account boundary, KMS configuration and retention schedule.
-- [Complete example](examples/complete/main.tf) connects the management and archive providers.
-- The repository root groups modules. Call the individual module from your configuration.
+[Complete root example](examples/root/main.tf) · [Input reference](modules/org-logging/README.md) · [MIT license](LICENSE)
 
-For a local checkout placed next to your configuration, use the following source and supply both AWS providers.
+## How the first write is prepared
+
+```mermaid
+flowchart TD
+    subgraph Archive["Log archive account"]
+        B["Versioned S3 bucket"] --> L["Default Object Lock retention"]
+        B --> E["Default encryption"]
+        B --> P["Delivery policy"]
+    end
+    L --> T
+    E --> T
+    P --> T
+    subgraph Management["Management account"]
+        T["Start organization trail"]
+    end
+    T --> F["Inspect the first log object version in S3"]
+```
+
+The arrows show deployment order. The final inspection is an operator check. A bucket default alone cannot establish which key encrypted a specific delivery.
+
+## Choose one entry point
+
+For a fresh installation, use the root module. An existing consumer of [modules/org-logging](modules/org-logging/README.md) can keep the [direct example](examples/complete/main.tf). Both create the same resources. Switching paths changes Terraform addresses. Review state migration before switching, and never apply both examples to the same archive.
+
+The following example assumes a local checkout beside your Terraform project. Configure the default AWS provider for the management account and the alias for a separate archive account. Enable CloudTrail trusted access and authorize the trail in the archive key policy before deployment.
 
 ```hcl
 module "archive" {
-  source = "../terraform-aws-ksa-cloud-controls/modules/org-logging"
+  source = "../terraform-aws-ksa-cloud-controls"
   providers = {
     aws             = aws
     aws.log_archive = aws.log_archive
   }
+
+  trail_name       = "example-org-trail"
+  kms_key_arn      = var.archive_key_arn
+  object_lock_mode = "GOVERNANCE"
+  object_lock_days = 90
+  expiration_days  = 365
 }
 ```
 
-The minimal example uses SSE-S3. See the complete example for a customer-managed KMS key. After a release, Git consumers can select the module with the subdirectory suffix `//modules/org-logging` and pin the reviewed commit.
+Omit the key for SSE-S3. The defaults are 60 days of governance retention, Standard-IA transition after 30 days for eligible objects, and expiration after 365 days. Retained object versions can delay deletion and incur storage costs.
 
-## Validate without AWS credentials
+## Test without AWS credentials
 
-Run from the repository root with Terraform 1.10.5 and provider registry access.
+Use Terraform 1.10.5 with access to the provider registry. From a clean checkout run the following in Bash.
 
-```sh
+```bash
+set -e
 terraform fmt -check -recursive
-terraform -chdir=modules/org-logging init -backend=false -input=false
-terraform -chdir=modules/org-logging test
-terraform -chdir=examples/complete init -backend=false -input=false
-terraform -chdir=examples/complete validate
-terraform -chdir=examples/complete test
+for dir in modules/org-logging examples/complete examples/root; do
+  terraform -chdir="$dir" init -backend=false -input=false
+  if [[ "$dir" == examples/* ]]; then
+    terraform -chdir="$dir" validate
+  fi
+  terraform -chdir="$dir" test
+done
 ```
 
-The module has eleven mocked plans and the caller has two. These checks do not verify live cross-account delivery. Before operational use, inspect a newly delivered object version for encryption, key identity and retention.
+The module has eleven mocked plans. Each example runs the same two caller checks through a different path. Validate through the examples because they supply both provider configurations.
 
-[MIT license](LICENSE)
+## What to verify in AWS
+
+1. Confirm a new event from a member account arrives in the expected archive prefix.
+2. Inspect that log object version for its encryption algorithm and key ID. Compare them with the intended key.
+3. Confirm its retention mode and retain-until timestamp against the configured schedule. The Terraform output describes the requested setting.
+4. Record the test date and module revision. Keep account IDs, bucket names and raw logs out of public reports.
+
+Live cross-account delivery and first-object retention remain unverified for this revision.

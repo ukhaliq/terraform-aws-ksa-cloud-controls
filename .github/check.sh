@@ -3,7 +3,7 @@ set -euo pipefail
 export LC_ALL=C
 sha256sum -c .github/SHA256SUMS
 mapfile -t files < <(cut -c67- .github/SHA256SUMS)
-test "${#files[@]}" -eq 10
+test "${#files[@]}" -eq 13
 diff -u <(printf '%s\n' "${files[@]}" | sort) <(git ls-files -- . ':!.github/**' | sort)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -15,9 +15,9 @@ manifest="$PWD/.github/SHA256SUMS"
   cd "$work/module"
   sha256sum -c "$manifest"
   terraform fmt -check -recursive
-  for dir in modules/org-logging examples/complete; do
+  for dir in modules/org-logging examples/complete examples/root; do
     terraform -chdir="$dir" init -backend=false -input=false
-    if [[ "$dir" == examples/complete ]]; then
+    if [[ "$dir" == examples/* ]]; then
       terraform -chdir="$dir" validate
       count=2
     else
